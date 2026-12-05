@@ -28,3 +28,6 @@ venv/
 
 # Eval data (queries, indexes, results): never committed
 eval-data/
+
+# Внутренний план адаптации: только локально (упоминает инфраструктуру закрытого проекта)
+PLAN.md
