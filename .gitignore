@@ -1,0 +1,30 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# 1C data: configuration dumps and platform help are never committed
+*.zip
+*.cf
+*.cfe
+*.dt
+*.hbk
+data/
+
+# Downloaded at build time
+*.jar
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Eval data (queries, indexes, results): never committed
+eval-data/

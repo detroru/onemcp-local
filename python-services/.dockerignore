@@ -1,0 +1,10 @@
+# Контекст сборки — python-services/. В образы попадает только то, что копируют Dockerfile'ы.
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+tests
+eval
+**/*.md
+**/*.jar
+**/.env
+**/.env.*

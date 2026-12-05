@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OneMCP Local</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <div class="brand">OneMCP Local</div>
+    <nav class="tabs" aria-label="Разделы">
+      <a href="#/configurations" data-route="configurations">Конфигурации</a>
+      <a href="#/references" data-route="references">Справочники</a>
+      <a href="#/connect" data-route="connect">Подключение</a>
+    </nav>
+    <div class="user">
+      <span id="user-label" class="muted"></span>
+      <button type="button" id="logout" class="btn btn-ghost" hidden>Выйти</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="status" hidden></div>
+  <div id="notice" class="notice" role="alert" hidden></div>
+
+  <main id="view"></main>
+
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="card login-card" autocomplete="off">
+      <h1>Вход</h1>
+      <p class="muted">Сервер работает в режиме с токенами. Введите ваш токен из <code>ACCESS_TOKENS</code>.</p>
+      <label for="login-token">Токен</label>
+      <input id="login-token" type="password" autocomplete="off" required>
+      <p id="login-error" class="error" hidden></p>
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </form>
+  </section>
+
+  <dialog id="modal">
+    <form method="dialog" id="modal-form">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="modal-cancel">Отмена</button>
+        <button type="submit" class="btn btn-primary" id="modal-ok">ОК</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

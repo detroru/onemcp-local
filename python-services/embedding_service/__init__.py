@@ -1,0 +1,1 @@
+"""OneMCP Embedding Service"""

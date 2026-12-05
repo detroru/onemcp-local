@@ -1,0 +1,147 @@
+# OneMCP Local: MCP-сервер для 1С. Все свои сервисы собираются из исходников (build:).
+# Настройки — в .env (шаблон: .env.example). Запуск: docker compose up -d --build
+#
+# Наружу публикуются только веб-интерфейс (WEB_PORT) и MCP (MCP_PORT). Поиск (8011),
+# Postgres, Qdrant и эмбеддинги доступны только во внутренней сети compose.
+
+x-log-env: &log-env
+  # DEBUG, INFO, WARNING, ERROR или CRITICAL
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-auth-env: &auth-env
+  AUTH_MODE: ${AUTH_MODE:-none}
+  ACCESS_TOKENS: ${ACCESS_TOKENS:-}
+  # BIND_ADDRESS доходит до контейнера вторым путём (первый — адрес публикации порта ниже):
+  # внутри контейнера сервис слушает 0.0.0.0, а запрет «0.0.0.0 + AUTH_MODE=none» смотрит на эту переменную.
+  BIND_ADDRESS: ${BIND_ADDRESS:-127.0.0.1}
+  TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,::1/128,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
+  WORKSPACE_ID: ${WORKSPACE_ID:-}
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: onemcp
+      POSTGRES_DB: onemcp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (например, openssl rand -hex 16)}
+    volumes:
+      # PostgreSQL 18: данные лежат в подкаталоге /var/lib/postgresql/18/docker
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onemcp -d onemcp"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.1
+    restart: unless-stopped
+    volumes:
+      - qdrant:/qdrant/storage
+    healthcheck:
+      # В образе нет curl: GET /readyz через bash и /dev/tcp
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # Эмбеддинги. По умолчанию на CPU; для GPU — docker-compose.gpu.yml поверх этого файла
+  embedding_service:
+    build:
+      context: ./python-services
+      dockerfile: embedding_service/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *log-env
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-}
+      MAX_BATCH_SIZE: ${MAX_BATCH_SIZE:-100}
+      # cpu; GPU включает docker-compose.gpu.yml (DEVICE: cuda)
+      DEVICE: cpu
+    volumes:
+      # Кэш модели: скачивается при первом старте и переживает пересоздание контейнера
+      - models:/models
+    healthcheck:
+      # /health отвечает, только когда модель загружена (uvicorn не открывает порт до конца startup);
+      # start_period с запасом на скачивание модели
+      test: ["CMD", "python", "-c", "import json,urllib.request as u; r=json.load(u.urlopen('http://127.0.0.1:8000/health',timeout=5)); raise SystemExit(0 if r.get('status')=='ok' else 1)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      # 30 минут на первое скачивание модели на медленном канале; на быстром healthy ставится
+      # сразу после загрузки модели, провалы проверок в start_period не считаются
+      start_period: 1800s
+
+  indexing_api:
+    build:
+      context: ./python-services
+      dockerfile: indexing_api/Dockerfile
+    restart: unless-stopped
+    # Пользователь контейнера должен писать в ./data/uploads. На Linux укажите свои id (id -u, id -g)
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    ports:
+      # Веб-интерфейс и /api. Порт 8011 (поиск для mcp_server) наружу не публикуется
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8001}:8001"
+    environment:
+      <<: [*auth-env, *log-env]
+      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD}@postgres:5432/onemcp
+      QDRANT_URL: http://qdrant:6333
+      EMBEDDING_SERVICE_URL: http://embedding_service:8000
+      EMBEDDING_STARTUP_TIMEOUT: ${EMBEDDING_STARTUP_TIMEOUT:-300}
+      UPLOADS_DIR: /data/uploads
+      KEEP_UPLOADS: ${KEEP_UPLOADS:-false}
+      MAX_UPLOAD_FILE_SIZE: ${MAX_UPLOAD_FILE_SIZE:-200}
+      MAX_REFERENCE_UPLOAD_MB: ${MAX_REFERENCE_UPLOAD_MB:-2048}
+      PARSING_TIMEOUT: ${PARSING_TIMEOUT:-300}
+      PUBLIC_MCP_URL: ${PUBLIC_MCP_URL:-}
+      # Порт MCP на хосте (тот же MCP_PORT, что в публикации порта mcp_server) — для экрана «Подключение»
+      MCP_PORT: ${MCP_PORT:-8002}
+    volumes:
+      - ./data/uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      embedding_service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  mcp_server:
+    build:
+      context: ./python-services
+      dockerfile: mcp_server/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-8002}:8002"
+    environment:
+      <<: [*auth-env, *log-env]
+      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD}@postgres:5432/onemcp
+      INDEXING_API_URL: http://indexing_api:8011
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
+      ONEC_AI_TOKEN: ${ONEC_AI_TOKEN:-}
+      V8STD_MIN_SCORE: ${V8STD_MIN_SCORE:-}
+    depends_on:
+      indexing_api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 40s
+
+volumes:
+  pgdata:
+  qdrant:
+  models:

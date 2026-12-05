@@ -1,0 +1,15 @@
+# Env files (секреты не должны попадать в контекст сборки)
+.env*
+!.env.example
+
+# Python
+__pycache__
+*.py[cod]
+.venv
+venv/
+.pytest_cache
+.mypy_cache
+
+# Misc
+.DS_Store
+*.log

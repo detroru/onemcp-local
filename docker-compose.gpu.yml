@@ -1,0 +1,19 @@
+# Эмбеддинги на GPU (NVIDIA). Подключается поверх основного файла:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# На хосте нужны драйвер NVIDIA и NVIDIA Container Toolkit.
+
+services:
+  embedding_service:
+    build:
+      args:
+        # Пустая строка: torch ставится с PyPI, со сборкой CUDA (образ заметно больше CPU-варианта)
+        TORCH_INDEX_URL: ""
+    environment:
+      DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
