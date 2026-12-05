@@ -45,3 +45,7 @@ WEB_DIR = Path(os.getenv("WEB_DIR", str(Path(__file__).resolve().parent / "web")
 PUBLIC_MCP_URL = os.getenv("PUBLIC_MCP_URL", "").strip().rstrip("/")
 # Порт, на котором MCP-сервер опубликован на хосте (WEB_PORT/MCP_PORT из compose)
 MCP_PORT = int(os.getenv("MCP_PORT", "8002"))
+
+# Сборщик справочника БСП и паттернов (один файл для запуска на машине пользователя); отдаётся
+# публичным приложением на GET /collector/onemcp_collect.py
+COLLECTOR_SCRIPT = Path(os.getenv("COLLECTOR_SCRIPT", str(Path(__file__).resolve().parent.parent / "collector" / "onemcp_collect.py")))

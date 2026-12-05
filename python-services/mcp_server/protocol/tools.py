@@ -313,7 +313,8 @@ def _build_tools() -> tuple:
             description=(
                 "Search methods in BSP (Библиотека Стандартных Подсистем / Standard Subsystems Library). "
                 "Find common methods, functions, and procedures used in 1C:Enterprise development. "
-                "Supports filtering by version, module type, subsystem, and excluding deprecated methods."
+                "Supports filtering by version, module type, subsystem, and excluding deprecated methods. "
+                "The reference is built from your own configuration export with the collect_bsp_and_patterns tool."
             ),
             inputSchema=ToolInputSchema(
                 type="object",
@@ -513,7 +514,8 @@ def _build_tools() -> tuple:
                 "Patterns contain skeleton code, complete examples, key points, common mistakes, and related patterns. "
                 "Use WITHOUT task_type parameter to see catalog of all available patterns. "
                 "Use WITH task_type parameter to get full pattern with code examples. "
-                "Examples of task types: document_posting, form_validation, query_builder, report_generation, etc."
+                "Examples of task types: document_posting, form_validation, query_builder, report_generation, etc. "
+                "Patterns are built from your own configuration export with the collect_bsp_and_patterns tool."
             ),
             inputSchema=ToolInputSchema(
                 type="object",
@@ -534,7 +536,8 @@ def _build_tools() -> tuple:
                 "Semantic search for 1C code patterns by natural language description. "
                 "Use this when you don't know exact task_type or want to find patterns by describing the task. "
                 "Returns relevant patterns with code examples based on your query. "
-                "Example queries: 'как проверить заполнение документа', 'создание записи регистра сведений', 'обработка события формы'"
+                "Example queries: 'как проверить заполнение документа', 'создание записи регистра сведений', 'обработка события формы'. "
+                "Patterns are built from your own configuration export with the collect_bsp_and_patterns tool."
             ),
             inputSchema=ToolInputSchema(
                 type="object",
@@ -556,6 +559,25 @@ def _build_tools() -> tuple:
                     }
                 },
                 required=["query"],
+                additionalProperties=False
+            )
+        ),
+
+        Tool(
+            name="collect_bsp_and_patterns",
+            description=(
+                "Instructions for building the BSP methods reference and the code patterns reference from the "
+                "user's own 1C XML configuration export. The server cannot see the user's sources, so this tool "
+                "returns a step-by-step instruction for you (the agent): download the collector script, run it on "
+                "the user's machine, write generalized patterns from the extracted code samples, validate and upload. "
+                "Use when the user asks to collect BSP methods and code patterns from their configuration, or when "
+                "search_bsp_methods / get_1c_code_pattern report that the reference is not loaded. "
+                "Uploading replaces the current reference entirely."
+            ),
+            inputSchema=ToolInputSchema(
+                type="object",
+                properties={},
+                required=[],
                 additionalProperties=False
             )
         ),
@@ -770,6 +792,9 @@ class ToolsProtocol:
                 result = await self._call_get_1c_code_pattern(arguments)
             elif tool_name == "search_1c_code_patterns":
                 result = await self._call_search_1c_code_patterns(arguments)
+
+            elif tool_name == "collect_bsp_and_patterns":
+                result = await self._call_collect_bsp_and_patterns()
 
             # Code Quality Check Tool
             elif tool_name == "check_1c_code":
@@ -1902,6 +1927,14 @@ class ToolsProtocol:
         except Exception as e:
             logger.exception(f"Error searching 1C code patterns: {e}")
             return self._create_error_result(f"Failed to search code patterns: {str(e)}")
+
+    async def _call_collect_bsp_and_patterns(self) -> Dict[str, Any]:
+        """Call collect_bsp_and_patterns tool: instruction for the agent, no server-side data needed"""
+        text = await self.mcp_tools.collect_bsp_and_patterns()
+        return ToolCallResult(
+            content=[ToolContent(type="text", text=text)],
+            isError=False
+        ).model_dump()
 
     async def _call_check_1c_code(
         self,

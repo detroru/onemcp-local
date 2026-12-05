@@ -2,7 +2,7 @@
 OneMCP Indexing API
 
 Один процесс, два HTTP-приложения (PLAN.md, п. 4.2–4.5):
-  * публичное (порт 8001) — `GET /health` без токена и `/api/*` под авторизацией
+  * публичное (порт 8001) — `GET /health` и `GET /collector/onemcp_collect.py` без токена и `/api/*` под авторизацией
     (AUTH_MODE=none|token, как у mcp_server): конфигурации, задачи индексации, справочники.
     Его публикует docker-compose для веб-интерфейса;
   * внутреннее (порт 8011) — только эндпоинты поиска, которые вызывает mcp_server.
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import uvicorn
@@ -249,6 +249,18 @@ def build_public_app(auth_config: AuthConfig) -> FastAPI:
             {"auth_mode": auth_config.mode, "mcp_url": mcp_url or None, "mcp_port": settings.MCP_PORT},
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
+
+    @app.get("/collector/onemcp_collect.py")
+    async def collector_script():
+        """Скрипт-сборщик справочника БСП и паттернов. Без токена: это не секрет, а код без данных;
+        его скачивает агент пользователя (инструмент collect_bsp_and_patterns). /api/* остаётся под токеном."""
+        try:
+            content = await asyncio.to_thread(settings.COLLECTOR_SCRIPT.read_bytes)
+        except OSError:
+            logger.error("Скрипт сборщика не найден: %s", settings.COLLECTOR_SCRIPT)
+            raise HTTPException(status_code=404, detail="Скрипт сборщика не найден на сервере")
+        return Response(content, media_type="text/x-python; charset=utf-8",
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     app.include_router(configurations_router)
     app.include_router(embedding_router)

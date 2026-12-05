@@ -854,7 +854,7 @@ class McpReferenceMessagesTest(unittest.IsolatedAsyncioTestCase):
     async def test_all_reference_tools_are_declared(self):
         declared = {t.name for t in _build_tools()}
         self.assertLessEqual(set(REFERENCE_TOOL_CALLS) | {"check_1c_code"}, declared)
-        self.assertEqual(len(declared), 22)
+        self.assertEqual(len(declared), 23)
 
 
 # ---------------------------------------------------------------------------

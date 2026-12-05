@@ -31,6 +31,9 @@ AUTH_MODE_TOKEN = "token"
 # Имя «вызывающего» при AUTH_MODE=none: в логе и в uploaded_by
 LOCAL_CALLER = "local"
 
+# Токены-примеры из README: с ними AUTH_MODE=token не стартует (их знает любой, кто читал документацию)
+DOCS_EXAMPLE_TOKENS = ("ВАШ_ТОКЕН", "ВАШ_ТОКЕН_1", "ВАШ_ТОКЕН_2")
+
 # Адреса «всех интерфейсов»: с ними AUTH_MODE=none недопустим
 _WILDCARD_BIND_ADDRESSES = {"0.0.0.0", "::", "[::]"}
 
@@ -113,7 +116,19 @@ def load_auth_config(env: Optional[Mapping[str, str]] = None) -> AuthConfig:
     tokens = parse_access_tokens(env.get("ACCESS_TOKENS") or "")
     if not tokens:
         raise AuthConfigError("AUTH_MODE=token требует непустой ACCESS_TOKENS=имя:токен,имя:токен")
+    _reject_docs_example_tokens(tokens)
     return AuthConfig(mode=mode, token_hashes=tokens)
+
+
+def _reject_docs_example_tokens(tokens: Mapping[str, bytes]) -> None:
+    """Отказ, если токен совпадает с примером из README. В сообщении только имя, сам токен не выводится."""
+    example_hashes = [_hash_token(example) for example in DOCS_EXAMPLE_TOKENS]
+    for name, digest in tokens.items():
+        if any(hmac.compare_digest(digest, example) for example in example_hashes):
+            raise AuthConfigError(
+                f"ACCESS_TOKENS: токен '{name}' взят из примера в README, "
+                "сгенерируйте свой: openssl rand -hex 32"
+            )
 
 
 def _is_unspecified(address: str) -> bool:

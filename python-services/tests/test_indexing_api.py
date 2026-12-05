@@ -372,7 +372,7 @@ class InternalAppTest(unittest.TestCase):
         self.assertIn("/api/configurations/{config_id}/reindex", api_paths)
         self.assertIn("/api/jobs/{job_id}/cancel", api_paths)
         # вне /api/ — только /health и /web-config (режим авторизации для веб-интерфейса)
-        self.assertEqual(paths - api_paths, {"/health", "/web-config"})
+        self.assertEqual(paths - api_paths, {"/health", "/web-config", "/collector/onemcp_collect.py"})
 
     def test_mcp_server_urls_are_served_by_internal_app(self):
         """Каждый путь, по которому mcp_server ходит в indexing_api, есть во внутреннем приложении."""

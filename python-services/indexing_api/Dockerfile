@@ -35,6 +35,8 @@ COPY --chown=app:app platform_docs /app/platform_docs/
 COPY --chown=app:app bsp_docs /app/bsp_docs/
 COPY --chown=app:app v8std_docs /app/v8std_docs/
 COPY --chown=app:app migrations /app/migrations/
+# Скрипт-сборщик БСП и паттернов: отдаётся по GET /collector/onemcp_collect.py
+COPY --chown=app:app collector /app/collector/
 # Код indexing_api вместе с веб-интерфейсом (indexing_api/web)
 COPY --chown=app:app indexing_api /app/indexing_api/
 

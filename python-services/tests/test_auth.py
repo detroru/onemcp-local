@@ -66,6 +66,24 @@ class LoadAuthConfigTest(unittest.TestCase):
             with self.assertRaises(auth.AuthConfigError, msg=raw):
                 auth.parse_access_tokens(raw)
 
+    def test_docs_example_tokens_refuse_to_start(self):
+        for example in auth.DOCS_EXAMPLE_TOKENS:
+            with self.assertRaises(auth.AuthConfigError, msg=example) as ctx:
+                auth.load_auth_config({"AUTH_MODE": "token", "ACCESS_TOKENS": f"ivanov:{example}"})
+            self.assertIn("ivanov", str(ctx.exception))
+            self.assertIn("openssl rand -hex 32", str(ctx.exception))
+            self.assertNotIn(example, str(ctx.exception))
+
+    def test_docs_example_token_among_valid_ones_is_found(self):
+        with self.assertRaises(auth.AuthConfigError) as ctx:
+            auth.load_auth_config({"AUTH_MODE": "token", "ACCESS_TOKENS": "ivanov:aaa, petrov:ВАШ_ТОКЕН_2"})
+        self.assertIn("petrov", str(ctx.exception))
+        self.assertNotIn("ivanov", str(ctx.exception))
+
+    def test_docs_example_token_allowed_without_token_mode(self):
+        cfg = auth.load_auth_config({"AUTH_MODE": "none", "ACCESS_TOKENS": "ivanov:ВАШ_ТОКЕН_1"})
+        self.assertFalse(cfg.enabled)
+
 
 @unittest.skipIf(auth is None, "зависимости mcp_server не установлены")
 class StartupRefusalTest(unittest.TestCase):
@@ -87,6 +105,12 @@ class StartupRefusalTest(unittest.TestCase):
     def test_main_starts_with_wildcard_bind_and_token(self):
         proc = self._import_main(BIND_ADDRESS="0.0.0.0", AUTH_MODE="token", ACCESS_TOKENS="a:t1")
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_main_refuses_docs_example_token(self):
+        proc = self._import_main(AUTH_MODE="token", ACCESS_TOKENS="ivanov:ВАШ_ТОКЕН_1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("взят из примера в README", proc.stderr)
+        self.assertNotIn("ВАШ_ТОКЕН_1", proc.stderr)
 
 
 if __name__ == "__main__":

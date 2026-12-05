@@ -1,9 +1,10 @@
-// Экран «Справочники»: справка платформы (.hbk) и стандарты v8std.
-// БСП и паттерны кода в интерфейс не входят (PLAN.md, п. 12), хотя API их отдаёт.
+// Экран «Справочники»: справка платформы (.hbk), стандарты v8std, методы БСП (ZIP) и паттерны кода (JSON).
+// Сборщика БСП и паттернов в интерфейсе нет: готовые файлы собирает ИИ-агент пользователя
+// (инструмент MCP collect_bsp_and_patterns), здесь они только загружаются.
 import { api, upload } from "./api.js";
 import { h, clear, fmtDate, fmtNumber, fmtSize, badge, jobStatus, isActiveJob, confirmModal, notify, clearNotice } from "./ui.js";
 
-const SHOWN = ["platform_docs", "v8std_docs"];
+const SHOWN = ["platform_docs", "v8std_docs", "bsp_docs", "code_patterns"];
 const POLL_ACTIVE_MS = 1500;
 const POLL_IDLE_MS = 5000;
 
@@ -16,6 +17,9 @@ export function referencesView(root, ctx) {
   const box = h("div", { class: "refs" });
   root.append(h("h1", { text: "Справочники" }),
     h("p", { class: "muted", text: "Общие справочники для всех разработчиков. Они нужны отдельным инструментам MCP; инструменты по конфигурации работают без них." }),
+    h("div", { class: "tip" },
+      h("strong", { text: "Методы БСП и паттерны кода из своей конфигурации. " }),
+      "Подключите OneMCP к агенту (экран «Подключение») и попросите: «Собери методы БСП и паттерны кода из выгрузки <путь к XML-выгрузке>». Агент вызовет инструмент collect_bsp_and_patterns, соберёт файлы и загрузит их. Готовые файлы можно загрузить и вручную в карточках ниже. Загрузка заменяет справочник целиком."),
     box);
 
   // Поля формы живут вне render(): перерисовка при опросе не должна сбрасывать выбранный файл
@@ -24,6 +28,16 @@ export function referencesView(root, ctx) {
   const hbkProgress = h("progress", { max: 100, value: 0, hidden: true });
   const hbkLabel = h("span", { class: "muted" });
   const hbkButton = h("button", { type: "button", class: "btn btn-primary", text: "Загрузить", onclick: uploadHbk });
+
+  const bspFile = h("input", { type: "file", accept: ".zip" });
+  const bspVersion = h("input", { type: "text", placeholder: "например, 3.1.10 (необязательно)" });
+  const bspProgress = h("progress", { max: 100, value: 0, hidden: true });
+  const bspLabel = h("span", { class: "muted" });
+  const bspButton = h("button", { type: "button", class: "btn btn-primary", text: "Загрузить", onclick: uploadBsp });
+  const patternsFile = h("input", { type: "file", accept: ".json" });
+  const patternsProgress = h("progress", { max: 100, value: 0, hidden: true });
+  const patternsLabel = h("span", { class: "muted" });
+  const patternsButton = h("button", { type: "button", class: "btn btn-primary", text: "Загрузить", onclick: uploadPatterns });
 
   async function load() {
     try {
@@ -123,6 +137,21 @@ export function referencesView(root, ctx) {
         h("div", { class: "form-actions" }, hbkButton, del, hbkProgress, hbkLabel),
       );
     }
+    if (r.kind === "bsp_docs") {
+      bspButton.disabled = running;
+      return h("div", {},
+        h("label", { text: "ZIP: bsp_common_modules.zip из сборщика или выгрузка с папкой CommonModules" }), bspFile,
+        h("label", { text: "Версия БСП" }), bspVersion,
+        h("div", { class: "form-actions" }, bspButton, del, bspProgress, bspLabel),
+      );
+    }
+    if (r.kind === "code_patterns") {
+      patternsButton.disabled = running;
+      return h("div", {},
+        h("label", { text: "JSON: code_patterns.json в формате {metadata, patterns}" }), patternsFile,
+        h("div", { class: "form-actions" }, patternsButton, del, patternsProgress, patternsLabel),
+      );
+    }
     return h("div", {},
       h("p", { class: "muted", text: "Файл не нужен: сервер сам скачает стандарты с v8std.ru (нужен доступ в интернет с сервера)." }),
       h("div", { class: "form-actions" },
@@ -131,34 +160,55 @@ export function referencesView(root, ctx) {
     );
   }
 
-  async function uploadHbk() {
-    const file = hbkFile.files[0];
-    if (!file) { notify("err", "Выберите файл .hbk."); return; }
+  async function sendFile(path, file, extra, ui, okText) {
     clearNotice();
     const data = new FormData();
     data.append("file", file);
-    if (hbkVersion.value.trim()) data.append("platform_version", hbkVersion.value.trim());
-    hbkButton.disabled = true;
-    hbkProgress.hidden = false;
-    hbkProgress.value = 0;
+    for (const [k, v] of Object.entries(extra)) if (v) data.append(k, v);
+    ui.button.disabled = true;
+    ui.progress.hidden = false;
+    ui.progress.value = 0;
     try {
-      await upload("/api/references/platform_docs", data, (done, total) => {
+      await upload(path, data, (done, total) => {
         const percent = Math.round((done * 100) / total);
-        hbkProgress.value = percent;
-        hbkLabel.textContent = percent < 100 ? `Передача файла: ${percent}%` : "Файл передан, идёт приём…";
+        ui.progress.value = percent;
+        ui.label.textContent = percent < 100 ? `Передача файла: ${percent}%` : "Файл передан, идёт приём…";
       });
-      notify("ok", "Файл принят, индексация справки запущена.");
-      hbkFile.value = "";
+      notify("ok", okText);
+      ui.input.value = "";
       await load();
       kick();
     } catch (err) {
       if (err.status === 401) return;
       notify("err", err.status === 409 ? `Загрузка отклонена: ${err.message}` : `Не удалось загрузить: ${err.message}`);
     } finally {
-      hbkProgress.hidden = true;
-      hbkLabel.textContent = "";
-      hbkButton.disabled = false;
+      ui.progress.hidden = true;
+      ui.label.textContent = "";
+      ui.button.disabled = false;
     }
+  }
+
+  async function uploadHbk() {
+    const file = hbkFile.files[0];
+    if (!file) { notify("err", "Выберите файл .hbk."); return; }
+    await sendFile("/api/references/platform_docs", file, { platform_version: hbkVersion.value.trim() },
+      { button: hbkButton, progress: hbkProgress, label: hbkLabel, input: hbkFile }, "Файл принят, индексация справки запущена.");
+  }
+
+  async function uploadBsp() {
+    const file = bspFile.files[0];
+    if (!file) { notify("err", "Выберите ZIP-архив."); return; }
+    if (!(await confirmModal("Заменить справочник БСП?", "Загрузка заменит текущий справочник БСП целиком.", "Загрузить", false))) return;
+    await sendFile("/api/references/bsp_docs", file, { bsp_version: bspVersion.value.trim() },
+      { button: bspButton, progress: bspProgress, label: bspLabel, input: bspFile }, "Архив принят, индексация БСП запущена.");
+  }
+
+  async function uploadPatterns() {
+    const file = patternsFile.files[0];
+    if (!file) { notify("err", "Выберите файл .json."); return; }
+    if (!(await confirmModal("Заменить паттерны кода?", "Загрузка заменит текущие паттерны кода целиком.", "Загрузить", false))) return;
+    await sendFile("/api/references/code_patterns", file, {},
+      { button: patternsButton, progress: patternsProgress, label: patternsLabel, input: patternsFile }, "Файл принят, индексация паттернов запущена.");
   }
 
   async function loadV8std() {

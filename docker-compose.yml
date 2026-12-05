@@ -1,5 +1,6 @@
 # OneMCP Local: MCP-сервер для 1С. Все свои сервисы собираются из исходников (build:).
-# Настройки — в .env (шаблон: .env.example). Запуск: docker compose up -d --build
+# Запуск: docker compose up -d --build. Файл .env необязателен: нужен только для смены настроек
+# (шаблон: .env.example), без него действуют значения по умолчанию.
 #
 # Наружу публикуются только веб-интерфейс (WEB_PORT) и MCP (MCP_PORT). Поиск (8011),
 # Postgres, Qdrant и эмбеддинги доступны только во внутренней сети compose.
@@ -24,7 +25,7 @@ services:
     environment:
       POSTGRES_USER: onemcp
       POSTGRES_DB: onemcp
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env (например, openssl rand -hex 16)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-onemcp}
     volumes:
       # PostgreSQL 18: данные лежат в подкаталоге /var/lib/postgresql/18/docker
       - pgdata:/var/lib/postgresql
@@ -87,7 +88,7 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8001}:8001"
     environment:
       <<: [*auth-env, *log-env]
-      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD}@postgres:5432/onemcp
+      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD:-onemcp}@postgres:5432/onemcp
       QDRANT_URL: http://qdrant:6333
       EMBEDDING_SERVICE_URL: http://embedding_service:8000
       EMBEDDING_STARTUP_TIMEOUT: ${EMBEDDING_STARTUP_TIMEOUT:-300}
@@ -124,7 +125,7 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${MCP_PORT:-8002}:8002"
     environment:
       <<: [*auth-env, *log-env]
-      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD}@postgres:5432/onemcp
+      DATABASE_URL: postgresql://onemcp:${POSTGRES_PASSWORD:-onemcp}@postgres:5432/onemcp
       INDEXING_API_URL: http://indexing_api:8011
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
