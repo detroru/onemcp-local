@@ -20,6 +20,34 @@ class BSLModuleProcessor:
     decl_pattern = re.compile(r'^\s*(Процедура|Функция)\s+([А-Яа-яA-Za-z0-9_]+)\s*\(', re.IGNORECASE)
     export_tail = re.compile(r'\)\s*Экспорт\s*(//.*)?$', re.IGNORECASE)
 
+    # Первая строка раздела «Возвращаемое значение». После заголовка — «:», «;», « - »
+    # или перевод строки; строка типа часто начинается с «- »
+    return_line_pattern = re.compile(
+        r'Возвращаемое значение'
+        r'(?:[ \t]*[:;]\s*|[ \t]+[-–—][ \t]+|[ \t]*\n\s*)'
+        r'(?:[-–—][ \t]*)?([^\n]+)')
+    # Тире между типом и описанием — с пробелом хотя бы с одной стороны;
+    # дефис внутри слова («строка-движение», «РСВ-1») разделителем не считается
+    return_separator = re.compile(r'\s*(?:\s[-–—]|[-–—]\s)\s*')
+    identifier = re.compile(r'^[^\W\d]\w*(?:\.\w+)*$')
+    # Нужны только для записи «Имя - Тип» вместо «Тип - Описание»: правая часть
+    # берётся типом, если она похожа на тип, а левая нет. Тип не из списка не
+    # теряется — остаётся левая часть, как в стандартной записи
+    known_types = frozenset({
+        'Структура', 'ФиксированнаяСтруктура', 'Соответствие', 'ФиксированноеСоответствие',
+        'Массив', 'ФиксированныйМассив', 'СписокЗначений', 'ТаблицаЗначений', 'ДеревоЗначений',
+        'СтрокаТаблицыЗначений', 'СтрокаДереваЗначений', 'Строка', 'Число', 'Дата', 'Булево',
+        'Неопределено', 'Произвольный', 'Тип', 'ОписаниеТипов', 'УникальныйИдентификатор',
+        'ДвоичныеДанные', 'ХранилищеЗначения', 'ЛюбаяСсылка', 'ФорматированнаяСтрока',
+        'ФорматированныйДокумент', 'ТабличныйДокумент', 'Картинка', 'Цвет', 'Запрос',
+        'РезультатЗапроса', 'МенеджерВременныхТаблиц', 'ОписаниеОповещения', 'ОбъектXDTO',
+        'ФормаКлиентскогоПриложения', 'СхемаКомпоновкиДанных', 'ЧтениеXML', 'ЗаписьXML',
+        'HTTPОтвет', 'HTTPСоединение',
+    })
+    type_reference = re.compile(
+        r'^(?:\w+Ссылка|\w+Объект|\w+Менеджер|Справочник|Документ|Перечисление|Перечисления'
+        r'|ОпределяемыйТип|ПланВидовХарактеристик|РегистрСведений)\.')
+
     def __init__(self, base_path: str):
         self.base_path = Path(base_path)
         self.modules_data = []
@@ -229,6 +257,26 @@ class BSLModuleProcessor:
 
         return parameters
 
+    @classmethod
+    def _looks_like_type(cls, word: str) -> bool:
+        return word in cls.known_types or bool(cls.type_reference.match(word))
+
+    @classmethod
+    def parse_return_type(cls, full_description: str) -> str:
+        """Тип из раздела «Возвращаемое значение» текста комментария (без «//»)."""
+        match = cls.return_line_pattern.search(full_description)
+        if not match:
+            return ''
+        # «Структура:» перед списком полей, «Строка.» в конце фразы, «<Строка>», маркеры «-» и «*»
+        parts = [p.strip(' \t-–—*').rstrip(':.,;').rstrip() for p in cls.return_separator.split(match.group(1))]
+        parts = [p[1:-1].strip() if p.startswith('<') and p.endswith('>') else p for p in parts]
+        return_type = parts[0]
+        # «Имя - Тип» вместо «Тип - Описание»
+        if (len(parts) > 1 and cls.identifier.match(return_type) and cls.identifier.match(parts[1])
+                and cls._looks_like_type(parts[1]) and not cls._looks_like_type(return_type)):
+            return_type = parts[1]
+        return return_type
+
     def extract_methods(self, file_path: Path, module_name: str) -> List[Dict]:
         """Извлекает все экспортные методы из BSL файла"""
         methods = []
@@ -286,11 +334,7 @@ class BSLModuleProcessor:
                 parameters = [{'name': p, 'type': '', 'description': ''} for p in param_names if p]
 
             # Определяем тип возвращаемого значения для функций
-            return_type = ''
-            if method_type == 'Функция':
-                return_match = re.search(r'Возвращаемое значение:\s*([^\n-]+)', full_description)
-                if return_match:
-                    return_type = return_match.group(1).strip()
+            return_type = self.parse_return_type(full_description) if method_type == 'Функция' else ''
 
             # Проверяем на устаревший метод
             is_deprecated = 'Устарел' in full_description or 'Deprecated' in full_description
