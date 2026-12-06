@@ -22,6 +22,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 
 from common.auth import AccessControlMiddleware, AuthConfig, caller_name, load_auth_config
+from mcp_server.protocol import skills as skills_ext
 from mcp_server.protocol.tools import _build_tools
 from common.workspace import WORKSPACE_ID
 
@@ -111,6 +112,19 @@ async def on_read_resource(ctx, params: types.ReadResourceRequestParams) -> type
     return types.ReadResourceResult.model_validate(_strip_none(result))
 
 
+skills_protocol = skills_ext.SkillsProtocol()
+
+
+async def on_list_skills(ctx, params: skills_ext.ListSkillsParams):
+    logger.info("MCP skills/list: token=%s", caller_name.get())
+    return skills_ext.finalize_cacheable(skills_protocol.list_skills(params), ctx.protocol_version)
+
+
+async def on_get_skill(ctx, params: skills_ext.GetSkillParams):
+    logger.info("MCP skills/get: token=%s uri=%s", caller_name.get(), params.uri)
+    return skills_ext.finalize_cacheable(skills_protocol.get_skill(params), ctx.protocol_version)
+
+
 mcp_server = Server(
     "OneMCP MCP Server",
     version="2.0.0",
@@ -119,6 +133,11 @@ mcp_server = Server(
     on_list_resources=on_list_resources,
     on_read_resource=on_read_resource,
 )
+# Расширение Skills over MCP (SEP-2640): методы skills/list и skills/get, файлы навыков отдаёт
+# resources/read по skill://onemcp/... Настройки `{}`: resources/directory/read не поддерживается.
+mcp_server.extensions[skills_ext.EXTENSION_ID] = {}
+mcp_server.add_request_handler(skills_ext.METHOD_LIST, skills_ext.ListSkillsParams, on_list_skills)
+mcp_server.add_request_handler(skills_ext.METHOD_GET, skills_ext.GetSkillParams, on_get_skill)
 
 
 def build_mcp_app(auth_config: Optional[AuthConfig] = None) -> Starlette:

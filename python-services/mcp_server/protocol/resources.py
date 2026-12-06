@@ -8,6 +8,8 @@ import logging
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
+from mcp_server.protocol.skills import SkillsProtocol
+
 logger = logging.getLogger(__name__)
 
 
@@ -64,14 +66,16 @@ class ResourcesProtocol:
     - resources/read: Read a resource by URI
     """
 
-    def __init__(self, mcp_resources):
+    def __init__(self, mcp_resources, skills_protocol: Optional[SkillsProtocol] = None):
         """
         Initialize Resources Protocol
 
         Args:
             mcp_resources: MCPResources instance from the existing codebase
+            skills_protocol: файлы навыков (skill://); по умолчанию создаётся свой экземпляр
         """
         self.mcp_resources = mcp_resources
+        self.skills_protocol = skills_protocol or SkillsProtocol()
 
     async def handle_resources_list(
         self,
@@ -158,6 +162,10 @@ class ResourcesProtocol:
                 content = await self._read_platform_docs(uri)
             elif uri.startswith("onemcp://bsp-docs/"):
                 content = await self._read_bsp_docs(uri)
+            elif uri.startswith("skill://"):
+                # Файлы навыков не входят в resources/list: их перечисляет skills/list
+                text, mime_type = self.skills_protocol.read_file(uri)
+                content = ResourceContent(uri=uri, mimeType=mime_type, text=text)
             else:
                 raise ValueError(f"Unknown resource URI: {uri}")
 

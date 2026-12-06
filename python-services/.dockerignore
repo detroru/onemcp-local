@@ -5,6 +5,7 @@
 tests
 eval
 **/*.md
+!mcp_server/skills/**/*.md
 **/*.jar
 **/.env
 **/.env.*
