@@ -1,9 +1,11 @@
 """Индексатор документации БСП (Библиотека Стандартных Подсистем) в Qdrant"""
 
 import logging
+import math
+import re
 import uuid
 import json
-from typing import Awaitable, Callable, List, Dict, Optional
+from typing import Awaitable, Callable, List, Dict, NamedTuple, Optional
 from pathlib import Path
 import httpx
 import asyncpg
@@ -15,6 +17,7 @@ from qdrant_client.models import (
     PointStruct,
     Filter,
     FieldCondition,
+    MatchText,
     MatchValue
 )
 
@@ -26,6 +29,73 @@ except ImportError:
     CHONKIE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+
+# Точный канал поиска: сколько одноимённых методов забирать на сортировку
+# (в реальных конфигурациях обработчики вроде ПриДобавленииОбработчиковОбновления встречаются в 50+ модулях)
+EXACT_NAME_FETCH_LIMIT = 256
+# Фраза длиннее — уже не имя метода, точный канал не запускается
+MAX_NAME_WORDS = 6
+
+MATCH_EXACT_NAME = "exact_name"
+MATCH_SEMANTIC = "semantic"
+
+# Хвост вставленного вызова: "(Текст);", "()", ";"
+_CALL_TAIL_RE = re.compile(r"\s*(\(.*\))?\s*;?\s*$", re.DOTALL)
+_QUALIFIED_NAME_RE = re.compile(r"^(\w+)\.(\w+)$")
+_WORD_RE = re.compile(r"^\w+$")
+
+
+class NameQuery(NamedTuple):
+    """Запрос, похожий на имя метода: ключи в нижнем регистре."""
+    module_key: Optional[str]
+    method_key: str
+    # Явный идентификатор (CamelCase или Модуль.Метод): точные совпадения занимают всю выдачу
+    is_identifier: bool
+
+
+def _parse_name_query(query: str) -> Optional[NameQuery]:
+    """
+    Распознаёт в запросе имя метода БСП.
+
+    "СообщитьПользователю", "ОбщегоНазначения.СообщитьПользователю(Текст);" — идентификаторы;
+    "сообщить пользователю", "печать" — имя словами (слова склеиваются);
+    фразы со знаками препинания и длиннее MAX_NAME_WORDS слов — None.
+    """
+    text = _CALL_TAIL_RE.sub("", (query or "").strip())
+    if not text:
+        return None
+
+    qualified = _QUALIFIED_NAME_RE.match(text)
+    if qualified:
+        return NameQuery(qualified.group(1).lower(), qualified.group(2).lower(), True)
+
+    words = text.split()
+    if not words or len(words) > MAX_NAME_WORDS or not all(_WORD_RE.match(w) for w in words):
+        return None
+
+    if len(words) == 1:
+        word = words[0]
+        is_camel_case = any(ch.isupper() for ch in word[1:])
+        return NameQuery(None, word.lower(), is_camel_case)
+
+    return NameQuery(None, "".join(words).lower(), False)
+
+
+def _exact_rank_key(point) -> tuple:
+    """
+    Порядок одноимённых методов из разных модулей.
+
+    Эвристика (признака «модуль из БСП» в данных нет): сначала актуальные, затем документированные,
+    затем модуль с более коротким именем — корневой ОбщегоНазначения короче клонов
+    ОбщегоНазначенияБПО / ОбщегоНазначенияЭДКОКлиентСервер; при равенстве — плотный score.
+    """
+    payload = point.payload or {}
+    return (
+        bool(payload.get("is_deprecated")),
+        not payload.get("description"),
+        len(payload.get("module_name") or ""),
+        -(point.score or 0.0),
+    )
 
 
 class BspDocumentationIndexer:
@@ -537,7 +607,12 @@ class BspDocumentationIndexer:
         limit: int = 5
     ) -> List[Dict]:
         """
-        Поиск методов БСП по запросу
+        Поиск методов БСП по запросу: точное имя метода + семантический поиск.
+
+        Если запрос похож на имя метода (СообщитьПользователю, «сообщить пользователю»,
+        ОбщегоНазначения.СообщитьПользователю), сначала идут методы с этим именем (match_type
+        "exact_name", exact_name_total — сколько всего модулей с таким именем), затем
+        семантические результаты (match_type "semantic").
 
         Args:
             query: Поисковый запрос
@@ -589,23 +664,66 @@ class BspDocumentationIndexer:
 
         filter_obj = Filter(must=must_conditions) if must_conditions else None
 
-        # Поиск в Qdrant (используем query_points вместо deprecated search)
-        search_results = self.qdrant_client.query_points(
+        # Точный канал: e5 почти не реагирует на имена в CamelCase, поэтому имя ищем фильтром
+        exact_points: List = []
+        name_query = _parse_name_query(query)
+        if name_query:
+            exact_points = self._search_exact_name(name_query, query_vector, must_conditions)
+        exact_total = len(exact_points)
+        exact_slots = limit if name_query and name_query.is_identifier else math.ceil(limit / 2)
+        exact_shown = exact_points[:exact_slots]
+
+        # Семантический канал: с запасом на дубли точных результатов
+        semantic_points = self.qdrant_client.query_points(
             collection_name=self.BSP_DOCS_COLLECTION,
             query=query_vector,
             query_filter=filter_obj,
-            limit=limit
+            limit=limit + len(exact_shown)
         ).points
 
-        # Формируем результаты
-        results = []
-        for result in search_results:
-            results.append({
-                **result.payload,
-                "score": result.score
-            })
+        results = [
+            {**p.payload, "score": p.score, "match_type": MATCH_EXACT_NAME, "exact_name_total": exact_total}
+            for p in exact_shown
+        ]
+        seen_ids = {p.id for p in exact_shown}
+        for p in semantic_points:
+            if len(results) >= limit:
+                break
+            if p.id in seen_ids:
+                continue
+            seen_ids.add(p.id)
+            results.append({**p.payload, "score": p.score, "match_type": MATCH_SEMANTIC})
 
         return results
+
+    def _search_exact_name(self, name_query: NameQuery, query_vector: List[float], must_conditions: List) -> List:
+        """
+        Методы с именем из запроса (без учёта регистра), упорядоченные _exact_rank_key.
+
+        MatchText в Qdrant сравнивает токены в нижнем регистре (кириллица тоже) и требует лишь
+        наличия всех токенов запроса, а имена с "_" бьются на несколько токенов. Поэтому после
+        Qdrant — точная сверка имени в Python.
+        """
+        name_conditions = [FieldCondition(key="method_name", match=MatchText(text=name_query.method_key))]
+        if name_query.module_key:
+            name_conditions.append(FieldCondition(key="module_name", match=MatchText(text=name_query.module_key)))
+
+        points = self.qdrant_client.query_points(
+            collection_name=self.BSP_DOCS_COLLECTION,
+            query=query_vector,
+            query_filter=Filter(must=must_conditions + name_conditions),
+            limit=EXACT_NAME_FETCH_LIMIT
+        ).points
+
+        def same_name(p) -> bool:
+            payload = p.payload or {}
+            if (payload.get("method_name") or "").lower() != name_query.method_key:
+                return False
+            if name_query.module_key and (payload.get("module_name") or "").lower() != name_query.module_key:
+                return False
+            return True
+
+        return sorted((p for p in points if same_name(p)), key=_exact_rank_key)
 
     async def close(self):
         """Закрытие HTTP клиента, Chonkie service и пула БД"""

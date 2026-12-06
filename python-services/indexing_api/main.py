@@ -749,7 +749,7 @@ async def search_bsp_documentation(request: BspDocsSearchRequest):
     """
     Поиск по документации БСП
 
-    Выполняет семантический поиск по документации БСП
+    Точное имя метода (без учёта регистра, «Модуль.Метод») + семантический поиск по документации БСП
     """
     if not bsp_indexer:
         raise HTTPException(status_code=503, detail="BSP indexer not initialized")

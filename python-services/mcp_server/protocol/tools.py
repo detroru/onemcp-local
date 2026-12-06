@@ -321,7 +321,12 @@ def _build_tools() -> tuple:
                 properties={
                     "query": {
                         "type": "string",
-                        "description": "Search query in natural language (e.g., 'работа с файлами', 'текущий пользователь')"
+                        "description": (
+                            "Search query: an exact method name ('СообщитьПользователю'), the name as words "
+                            "('сообщить пользователю'), 'Module.Method' ('ОбщегоНазначения.СообщитьПользователю'), "
+                            "or a description in natural language ('работа с файлами'). "
+                            "Methods with the exact name come first."
+                        )
                     },
                     "bsp_version": {
                         "type": "string",
@@ -1291,8 +1296,19 @@ class ToolsProtocol:
                 # Format results in a readable way for the LLM
                 text = f"Found {len(results)} BSP method(s):\n\n"
 
+                # Одноимённый метод в многих модулях: показать, что выдача неполная, и как сузить
+                exact = [r for r in results if r.get('match_type') == 'exact_name']
+                exact_total = exact[0].get('exact_name_total', len(exact)) if exact else 0
+                if exact_total > len(exact):
+                    text += (
+                        f"Method '{exact[0].get('method_name')}' exists in {exact_total} modules, "
+                        f"{len(exact)} shown. Narrow down with 'Module.Method' in query or module_type.\n\n"
+                    )
+
                 for i, result in enumerate(results, 1):
                     text += f"{i}. **{result.get('method_name', 'Unknown')}**\n"
+                    if result.get('match_type') == 'exact_name':
+                        text += "   Match: exact name\n"
 
                     # Module information
                     if result.get('module_name'):
